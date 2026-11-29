@@ -26,7 +26,9 @@ The machine
 -----------
   - platform QFlex_GICv3 with the memory map of QEMU's device tree: the
     YAML from `dtc -O yaml` is converted by yaml_to_memmap.py (gem5 root);
-  - number of cores taken from that device tree;
+  - number of cores taken from that device tree, and the MPIDR affinity of
+    each core (QEMU groups CPUs by 16: Aff1 = index / 16, Aff0 = index % 16;
+    see set_cpu_affinities);
   - CPU features: ArmAllRelease minus SECURITY and VIRTUALIZATION (QEMU runs
     with secure=off, virtualization=off). The QEMU CPU is lowered to the
     same features with -cpu <model>,id-overrides=<file>, where the file is
@@ -308,6 +310,36 @@ def make_release():
     return release
 
 
+def set_cpu_affinities(system, memmap, num_cores):
+    """Give each gem5 CPU the MPIDR affinity QEMU gave it.
+
+    The guest kernel read each CPU's affinity at boot (MPIDR_EL1) and uses
+    it to address CPUs: IPIs (ICC_SGI1R_EL1), SPI routing (GICD_IROUTER) and
+    redistributors (GICR_TYPER). QEMU's virt machine groups CPUs by 16
+    (Aff1 = index / 16, Aff0 = index % 16), while gem5 computes Aff0 =
+    cpu_id and Aff1 = socket_id; the two differ from 17 CPUs on. The
+    affinities are read from QEMU's device tree (the reg of each cpu node,
+    see yaml_to_memmap.py) and given to ArmSystem.cpu_affinities, which
+    gem5's getAffinity() then returns (src/arch/arm/utility.cc).
+
+    The CPUs must also fit in the GIC's redistributor region (cpu_max from
+    the device tree: QEMU's first region holds 123 redistributors).
+    """
+    affinities = [int(a, 16) for a in memmap["cpu"].get("affinities", [])]
+    if len(affinities) != num_cores:
+        fatal(
+            f"the device tree gives {len(affinities)} CPU affinities for "
+            f"{num_cores} cores"
+        )
+    cpu_max = memmap.get("gic", {}).get("cpu_max")
+    if cpu_max is not None and num_cores > cpu_max:
+        fatal(
+            f"{num_cores} cores but the GIC redistributor region of the "
+            f"device tree holds {cpu_max}: a second region is not supported"
+        )
+    system.cpu_affinities = affinities
+
+
 # ---------------------------------------------------------------------------
 # The machine
 # ---------------------------------------------------------------------------
@@ -358,6 +390,9 @@ def build_system(args, kernel_path=None, root_device="/dev/vda1"):
         workload=workload,
         platform=QFlex_GICv3(memmap=memmap),
     )
+
+    # Same CPU affinities (MPIDR) as in QEMU, see set_cpu_affinities.
+    set_cpu_affinities(system, memmap, num_cores)
 
     # Same physical address size and ASID size as the guest kernel uses.
     system.phys_addr_range_64 = PHYS_ADDR_BITS

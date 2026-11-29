@@ -3,7 +3,8 @@
 How it fits in the QFlex flow
 -----------------------------
   1. QEMU (parallel-qemu) takes a snapshot of the guest and dumps its state:
-     register-info.json (CPU registers), the RAM and dev.info.
+     register-info.json (CPU registers), the RAM, gic-info.json and 
+     virtio-info.json.
   2. QPoints' convert.py turns this dump into a gem5 checkpoint directory
      (<snapshot>.gem: m5.cpt + memory files).
   3. QPoints/run_gem5.sh runs this script, which rebuilds the machine and
