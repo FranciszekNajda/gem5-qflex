@@ -2019,8 +2019,11 @@ class QFlex_Virt_Base(RealView):
         self.gic.redist_addr = v["gic_redist_addr"]
         self.gic.cpu_max = v["gic_cpu_max"]
         self.gic.redist_is_stride = v["gic_redist_is_stride"]
+        # ITS only if QEMU's machine had one (its=on): the guest only knows
+        # the devices of its device tree. The --gem5 profile boots QEMU with
+        # its=off, so the YAML has no ITS node and gem5 has no ITS either.
         if v["gic_its_addr"] is not None:
-            self.gic.its.pio_addr = v["gic_its_addr"]
+            self.gic.its = Gicv3Its(pio_addr=v["gic_its_addr"])
         if v["gic_cpu_addr"] is not None:
             self.gic.cpu_addr = v["gic_cpu_addr"]
 
@@ -2315,11 +2318,15 @@ class QFlex_GICv3(QFlex_Virt_Base):
         redist_addr=0,
         maint_int=ArmPPI(num=25),
         gicv4=False,
-        its=Gicv3Its(pio_addr=0),
+        # Created by QFlex_Virt_Base.__init__ when the YAML has an ITS.
+        its=NULL,
     )
 
     def _on_chip_devices(self):
-        return super()._on_chip_devices() + [self.gic, self.gic.its]
+        devices = super()._on_chip_devices() + [self.gic]
+        if self.gic.its != NULL:
+            devices.append(self.gic.its)
+        return devices
 
     def setupBootLoader(self, cur_sys, loc, boot_loader=None):
         if boot_loader is None:
