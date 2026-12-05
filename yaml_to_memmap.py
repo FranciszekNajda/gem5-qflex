@@ -496,12 +496,20 @@ def yaml_to_memmap(yaml_data: List[Dict], virtio_indices: Optional[List[int]] = 
                 continue  # Skip non-node properties
             
             # ---- Memory (DRAM) ----
+            # base: where the RAM starts. size: how much RAM the machine has
+            # (QEMU's -m); gem5 builds the same amount (qflex_system.py).
+            # max_size: the largest RAM the platform's address map allows.
             device_type = get_string_list(node_data, 'device_type')
             if 'memory' in device_type or node_name.startswith('memory@'):
                 reg = decode_reg(node_data, parent_ac, parent_sc)
                 if reg:
+                    if len(reg) != 1:
+                        raise ValueError(
+                            f"{node_name}: {len(reg)} RAM ranges, gem5's "
+                            "QFlex machine supports one")
                     memmap['dram'] = {
                         'base': hex(reg[0][0]),
+                        'size': format_size(reg[0][1]),
                         'max_size': '255GiB',
                     }
             

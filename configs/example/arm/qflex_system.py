@@ -34,6 +34,7 @@ The machine
     same features with -cpu <model>,id-overrides=<file>, where the file is
     generated from a reference checkpoint of this machine
     (QPoints/cpu_model_features/gen_id_cfg.py);
+  - RAM: same base and size as QEMU's (the device tree's memory node);
   - 16-bit ASIDs and 48-bit physical addresses, as configured by the guest
     kernel in QEMU (TCR_EL1.AS = 1, TCR_EL1.IPS = 48 bits);
   - generic timer counter at QEMU's frequency (62.5 MHz);
@@ -60,6 +61,7 @@ from common import (
     MemConfig,
     ObjectList,
 )
+from m5.util.convert import toMemorySize
 from common.cores.arm import (
     HPI,
     O3_ARM_v7a,
@@ -209,8 +211,9 @@ def add_machine_options(parser):
     parser.add_argument(
         "--mem-size",
         type=str,
-        default="8GiB",
-        help="Physical memory size (default: 8GiB)",
+        default=None,
+        help="Physical memory size. The device tree decides; if given, it "
+        "must match the device tree (a mismatch is an error).",
     )
     parser.add_argument(
         "--mem-channels",
@@ -310,6 +313,66 @@ def make_release():
     return release
 
 
+def checkpoint_ram_size(checkpoint_dir):
+    """Size in bytes of the RAM in a converted checkpoint, or None.
+
+    convert.py writes the RAM as the memory store 1 of physmem (store 0 is
+    the boot flash): its range_size in m5.cpt is the RAM that parallel-qemu
+    dumped, i.e. the guest's RAM.
+    """
+    m5cpt = os.path.join(checkpoint_dir, "m5.cpt")
+    section = None
+    with open(m5cpt) as f:
+        for line in f:
+            line = line.strip()
+            if line.startswith("["):
+                section = line
+            elif section == "[system.physmem.store1]" and line.startswith(
+                "range_size="
+            ):
+                return int(line.split("=", 1)[1])
+    return None
+
+
+def ram_size(args, memmap):
+    """RAM size of the machine, from QEMU's device tree (memory node).
+
+    Like the core count, the device tree decides: --mem-size is optional and
+    must match it. On a restore, the checkpoint's RAM must match too (a YAML
+    of another machine would otherwise give the guest a RAM of the wrong
+    size without any error). Returns the size as a string (e.g. "8GiB").
+    """
+    dram = memmap.get("dram", {})
+    if "size" not in dram:
+        fatal(f"no memory node with a size in {args.yaml}")
+    if int(dram["base"], 16) != DRAM_BASE:
+        fatal(
+            f"the device tree's RAM starts at {dram['base']}, the QFlex "
+            f"machine at {hex(DRAM_BASE)}"
+        )
+    size = dram["size"]
+    size_bytes = int(toMemorySize(size))
+    if args.mem_size is not None and int(toMemorySize(args.mem_size)) != (
+        size_bytes
+    ):
+        fatal(
+            f"--mem-size {args.mem_size} does not match the device tree "
+            f"({size} in {args.yaml})"
+        )
+    restore = getattr(args, "restore", None)
+    if restore:
+        cpt_bytes = checkpoint_ram_size(restore)
+        if cpt_bytes is None:
+            fatal(f"no [system.physmem.store1] range_size in {restore}/m5.cpt")
+        if cpt_bytes != size_bytes:
+            fatal(
+                f"the checkpoint's RAM is {cpt_bytes} bytes, the device "
+                f"tree's {size} ({size_bytes} bytes): wrong --yaml for "
+                f"this snapshot?"
+            )
+    return size
+
+
 def set_cpu_affinities(system, memmap, num_cores):
     """Give each gem5 CPU the MPIDR affinity QEMU gave it.
 
@@ -366,7 +429,12 @@ def build_system(args, kernel_path=None, root_device="/dev/vda1"):
             f"--num-cores {args.num_cores} does not match the device tree "
             f"({num_cores} cores in {args.yaml})"
         )
-    print(f"  Cores: {num_cores}, QEMU CPU: {cpu_model}")
+    # RAM size from the device tree (also checked against the checkpoint).
+    args.mem_size = ram_size(args, memmap)
+    # The cpu nodes' compatible string is not shown: QEMU writes
+    # "arm,cortex-a57" for every model (-cpu max included). The CPU's
+    # features are those of the ID registers, see make_release.
+    print(f"  Cores: {num_cores}, RAM: {args.mem_size} at {memmap['dram']['base']}")
 
     # 2. CPU model and memory mode. Timing CPUs (minor, hpi, o3) access
     # memory through caches in "timing" mode; atomic accesses it directly.

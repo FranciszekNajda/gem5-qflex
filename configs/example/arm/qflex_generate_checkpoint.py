@@ -101,8 +101,9 @@ def parse_args():
     parser.add_argument(
         "--mem-size",
         type=str,
-        default="8GiB",
-        help="Physical memory size (default: 8GiB)",
+        default=None,
+        help="Physical memory size. The device tree decides; if given, it "
+        "must match the device tree (same rule as qflex_system.py).",
     )
     parser.add_argument(
         "--mem-channels",
@@ -220,9 +221,22 @@ num_cores = cpu_info.get('num_cores', 2)
 cpu_model = cpu_info.get('cpu_model', 'cortex-a57')
 arm_release = cpu_info.get('release', 'armv8')
 
+# RAM size from the device tree's memory node, as in qflex_system.py
+# (ram_size): --mem-size is optional and must match it.
+from m5.util.convert import toMemorySize
+dram = memmap_cfg.get('dram', {})
+if 'size' not in dram:
+    print(f"\nERROR: no memory node with a size in {args.yaml}")
+    sys.exit(1)
+if args.mem_size is not None and \
+        toMemorySize(args.mem_size) != toMemorySize(dram['size']):
+    print(f"\nERROR: --mem-size {args.mem_size} does not match the device "
+          f"tree ({dram['size']} in {args.yaml})")
+    sys.exit(1)
+args.mem_size = dram['size']
+
 print(f"  CPU cores: {num_cores}")
-print(f"  CPU model: {cpu_model}")
-print(f"  ARM release: {arm_release}")
+print(f"  RAM: {args.mem_size} at {dram['base']}")
 
 # ============================================================================
 # Step 2: Create QFlex platform with memmap
