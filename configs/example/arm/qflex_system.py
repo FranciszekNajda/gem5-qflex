@@ -33,7 +33,9 @@ The machine
     with secure=off, virtualization=off). The QEMU CPU is lowered to the
     same features with -cpu <model>,id-overrides=<file>, where the file is
     generated from a reference checkpoint of this machine
-    (QPoints/cpu_model_features/gen_id_cfg.py);
+    (QPoints/cpu_model_features/gen_id_cfg.py). On a restore, the release
+    is further reduced to the features the guest saw (qflex_features.py),
+    the only difference with qflex_generate_checkpoint.py's release;
   - RAM: same base and size as QEMU's (the device tree's memory node);
   - 16-bit ASIDs and 48-bit physical addresses, as configured by the guest
     kernel in QEMU (TCR_EL1.AS = 1, TCR_EL1.IPS = 48 bits);
@@ -302,14 +304,39 @@ def _disk_path(args):
     return path
 
 
-def make_release():
+def make_release(checkpoint_dir=None):
     """CPU features of the machine: ArmAllRelease (every extension gem5
     implements) minus SECURITY (EL3) and VIRTUALIZATION (EL2), which QEMU
     runs without. The id-overrides file given to QEMU must be generated
-    from a reference checkpoint built with this same release."""
+    from a reference checkpoint built with this same release.
+
+    On a restore (checkpoint_dir), the release is then reduced to the
+    features the guest saw in QEMU, read from the checkpoint's ID registers
+    (qflex_features.py): gem5 then executes, and announces in the ID
+    registers it recomputes (PFR0, PFR1), what the guest saw at boot."""
     release = ArmAllRelease()
     release.remove(ArmExtension("SECURITY"))
     release.remove(ArmExtension("VIRTUALIZATION"))
+    if not checkpoint_dir:
+        return release
+
+    import qflex_features
+
+    names = [ext.value for ext in release.extensions]
+    try:
+        table = qflex_features.read_table(_GEM5_ROOT)
+        kept, removed = qflex_features.reduce(
+            names, table, os.path.join(checkpoint_dir, "m5.cpt")
+        )
+    except (OSError, ValueError) as e:
+        fatal(f"CPU features: {e}")
+    print(
+        f"  CPU features: {len(kept)} of {len(names)} extensions "
+        f"(ID registers of {checkpoint_dir}/m5.cpt); removed:"
+    )
+    for ext, why in removed:
+        print(f"    {ext:<18} {why}")
+        release.remove(ArmExtension(ext))
     return release
 
 
@@ -502,8 +529,9 @@ def build_system(args, kernel_path=None, root_device="/dev/vda1"):
         )
     system.cpu_cluster = [cluster]
 
-    # 9. CPU features (see make_release).
-    system.release = make_release()
+    # 9. CPU features (see make_release): on a restore, reduced to those of
+    # the checkpoint's ID registers.
+    system.release = make_release(getattr(args, "restore", None))
 
     # 10. Caches (only for timing CPUs).
     system.addCaches(
