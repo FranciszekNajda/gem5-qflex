@@ -16,11 +16,13 @@ file builds that machine:
 qflex_generate_checkpoint.py is kept close to its original version, so it
 does not import this file: the machine is described in both places and they
 MUST stay identical (same CPU count, devices, memory, release, ASID size,
-physical address size, counter frequency, workload). Any change here must be
-copied there, and the other way round. Differences, all restore-only:
+physical address size, workload). Any change here must be copied there,
+and the other way round. Differences, all restore-only:
   - the CPU model can be chosen (the atomic CPU is built exactly as in the
     generator);
-  - caches are added for timing CPUs, as in starter_fs.py.
+  - caches are added for timing CPUs, as in starter_fs.py;
+  - the counter frequency comes from the checkpoint (the generator keeps
+    62.5 MHz, which is only the default value of the template).
 
 The machine
 -----------
@@ -39,7 +41,8 @@ The machine
   - RAM: same base and size as QEMU's (the device tree's memory node);
   - 16-bit ASIDs and 48-bit physical addresses, as configured by the guest
     kernel in QEMU (TCR_EL1.AS = 1, TCR_EL1.IPS = 48 bits);
-  - generic timer counter at QEMU's frequency (62.5 MHz);
+  - generic timer counter at the snapshot's frequency (CNTFRQ_EL0,
+    converted into m5.cpt by convert.py; see checkpoint_counter_freq);
   - one VirtIO block device on PCI.
 """
 
@@ -72,13 +75,6 @@ from common.cores.arm import (
 # ---------------------------------------------------------------------------
 # Constants of the QEMU `virt` machine
 # ---------------------------------------------------------------------------
-
-# Frequency of the generic timer counter (CNTFRQ_EL0) in QEMU 8.1's virt
-# machine: 62.5 MHz. The guest kernel read it at boot and converts counter
-# ticks to time with it, so gem5's counter must run at the same frequency;
-# otherwise time in the restored guest runs too fast or too slow. It is the
-# CNTFRQ_EL0 value of register-info.json (0x3b9aca0).
-QEMU_CNTFRQ_HZ = 62_500_000
 
 # Physical address size and ASID size the guest kernel configured in QEMU
 # (TCR_EL1.IPS = 5 -> 48 bits, TCR_EL1.AS = 1 -> 16-bit ASIDs). gem5's
@@ -361,6 +357,30 @@ def checkpoint_ram_size(checkpoint_dir):
     return None
 
 
+def checkpoint_counter_freq(checkpoint_dir):
+    """Frequency in Hz of the system counter in a converted checkpoint, or
+    None.
+
+    convert.py writes QEMU's CNTFRQ_EL0 there ([system.realview.sys_counter]
+    _freq): the frequency the guest kernel read at boot and converts counter
+    ticks to time with. gem5 restores _freq and _freqTable from m5.cpt
+    anyway (SystemCounter::unserialize); the freqs parameter is set to the
+    same value so that the machine is consistent before the restore too.
+    """
+    m5cpt = os.path.join(checkpoint_dir, "m5.cpt")
+    section = None
+    with open(m5cpt) as f:
+        for line in f:
+            line = line.strip()
+            if line.startswith("["):
+                section = line
+            elif section == "[system.realview.sys_counter]" and (
+                line.startswith("_freq=")
+            ):
+                return int(line.split("=", 1)[1])
+    return None
+
+
 def ram_size(args, memmap):
     """RAM size of the machine, from QEMU's device tree (memory node).
 
@@ -496,8 +516,15 @@ def build_system(args, kernel_path=None, root_device="/dev/vda1"):
     system.sve_vl = SVE_VL_QUADWORDS
     system.sme_vl = SME_VL_QUADWORDS
 
-    # Generic timer counter at QEMU's frequency.
-    system.realview.sys_counter.freqs = [QEMU_CNTFRQ_HZ]
+    # Generic timer counter at the snapshot's frequency (CNTFRQ_EL0, see
+    # checkpoint_counter_freq). Without a checkpoint, gem5's default.
+    restore = getattr(args, "restore", None)
+    if restore:
+        freq = checkpoint_counter_freq(restore)
+        if not freq:
+            fatal(f"no [system.realview.sys_counter] _freq in {restore}/m5.cpt")
+        system.realview.sys_counter.freqs = [freq]
+        print(f"  Counter: {freq} Hz (CNTFRQ_EL0 of the snapshot)")
 
     # 5. Main memory (type, size, channels from the options).
     MemConfig.config_mem(args, system)
