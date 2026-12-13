@@ -1968,9 +1968,20 @@ class QFlex_Virt_Base(RealView):
         self.fixed_clock24MHz.voltage_domain = self.io_voltage
 
         # Create components with parsed values
-        self.bootmem = SimpleMemory(
+        # The boot flash. QEMU virt has two CFI flash banks from boot_base:
+        # virt.flash0 (the firmware) and virt.flash1 (the EFI variables).
+        # One CfiMemory covers both, so the flash stays one memory store
+        # (store0), which parallel-qemu fills with the two banks. The
+        # parameters are those of QEMU's pflash_cfi01 devices
+        # (virt_flash_create1() in hw/arm/virt.c): Intel command set,
+        # 256 KiB sectors, a 4-byte bank of two 16-bit chips, ids 0x89/0x18.
+        self.bootmem = CfiMemory(
             range=AddrRange(v["boot_base"], size=v["boot_size"]),
             conf_table_reported=False,
+            vendor_id=0x89,
+            device_id=0x18,
+            blk_size=256 * 1024,
+            bank_width=4,
         )
         self._mem_regions = [AddrRange(v["dram_base"], size=v["dram_size"])]
         self._off_chip_ranges = v["off_chip_ranges"]
