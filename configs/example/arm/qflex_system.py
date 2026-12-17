@@ -627,13 +627,16 @@ def build_system(args, kernel_path=None, root_device="/dev/vda1"):
 
     # 8. The CPUs. The atomic cluster is built exactly as in
     # qflex_generate_checkpoint.py, so references and restores match.
+    branch_trace = getattr(args, "branch_trace", False)
     if args.cpu == "atomic":
         cluster = devices.AtomicCluster(
-            system, num_cores, args.cpu_freq, "1.0V"
+            system, num_cores, args.cpu_freq, "1.0V",
+            branch_trace=branch_trace,
         )
     else:
         cluster = devices.ArmCpuCluster(
-            system, num_cores, args.cpu_freq, "1.0V", cpu_class, l1i, l1d, l2
+            system, num_cores, args.cpu_freq, "1.0V", cpu_class, l1i, l1d, l2,
+            branch_trace=branch_trace,
         )
     system.cpu_cluster = [cluster]
 
