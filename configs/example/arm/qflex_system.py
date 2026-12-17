@@ -110,17 +110,6 @@ DTB_OFFSET = 0x8000000  # 128 MiB
 INITRD_OFFSET_FROM_DTB = 0x200000  # 2 MiB
 CPU_RELEASE_OFFSET_FROM_DTB = -8
 
-# Base of the 64 KiB physical range used for memory-mapped m5ops (the
-# commands a guest sends to gem5 with the `m5` tool, e.g. `m5 exit` or
-# `m5 checkpoint`). Accesses to this range are taken by gem5 instead of
-# going to memory or devices.
-# TODO: 0x10010000 lies inside QEMU virt's 32-bit PCIe MMIO window
-# (0x1000_0000 - 0x3EFE_FFFF), where the guest may place PCI BARs. If a BAR
-# of the restored guest overlaps it, its accesses would be taken as m5ops.
-# Check against the BARs of the snapshot, or set 0 (disabled) if the guest
-# never uses the m5 tool.
-M5OPS_BASE = 0x10010000
-
 # SVE vector length, in 128-bit units: QEMU max offers up to 2048 bits
 # (the guest kernel reports "maximum available vector length 256 bytes"
 # and gives programs 64 bytes by default), so gem5 implements 2048 bits.
@@ -649,7 +638,7 @@ def build_system(args, kernel_path=None, root_device="/dev/vda1"):
         need_caches=want_caches, last_cache_level=2 if want_caches else 1
     )
 
-    # 11. Workload addresses and m5ops range (see the constants above).
+    # 11. Workload addresses (see the constants above).
     system.workload.load_addr_offset = LOAD_ADDR_OFFSET
     system.workload.dtb_addr = DRAM_BASE + DTB_OFFSET
     system.workload.initrd_addr = (
@@ -658,7 +647,6 @@ def build_system(args, kernel_path=None, root_device="/dev/vda1"):
     system.workload.cpu_release_addr = (
         system.workload.dtb_addr + CPU_RELEASE_OFFSET_FROM_DTB
     )
-    system.m5ops_base = M5OPS_BASE
 
     # Only when gem5 boots a kernel itself (ArmFsLinux): the kernel binary
     # and its command line. Not used for QFlex checkpoints.

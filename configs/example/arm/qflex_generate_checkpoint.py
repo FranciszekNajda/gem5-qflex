@@ -401,7 +401,6 @@ system.workload.load_addr_offset = 0x40000000
 system.workload.dtb_addr = 0x40000000 + 0x8000000
 system.workload.initrd_addr = system.workload.dtb_addr + 0x200000
 system.workload.cpu_release_addr = system.workload.dtb_addr - 8
-system.m5ops_base = 0x10010000
 
 # # Optional: if bootloader exists, use it; otherwise checkpoint works without it
 # if os.path.exists(args.bootloader):

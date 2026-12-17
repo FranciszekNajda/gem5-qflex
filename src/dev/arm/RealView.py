@@ -2287,7 +2287,6 @@ class QFlex_Virt_Base(RealView):
         super().setupBootLoader(
             cur_sys, boot_loader,
             self._boot_dtb_offset, self._boot_load_offset)
-        cur_sys.m5ops_base = 0x10010000
 
     def generateDeviceTree(self, state):
         dt = list(super().generateDeviceTree(state))
