@@ -22,7 +22,9 @@ and the other way round. Differences, all restore-only:
     generator);
   - caches are added for timing CPUs, as in starter_fs.py;
   - the counter frequency comes from the checkpoint (the generator keeps
-    62.5 MHz, which is only the default value of the template).
+    62.5 MHz, which is only the default value of the template);
+  - the boot flash parameters come from the checkpoint's flash-info.json
+    (the generator keeps CfiMemory's defaults).
 
 The machine
 -----------
@@ -381,6 +383,77 @@ def checkpoint_counter_freq(checkpoint_dir):
     return None
 
 
+# Format of the flash parameters dumped by parallel-qemu (qflex-pflash.c).
+FLASH_INFO_FORMAT = "qemu-pflash-dump"
+
+
+def checkpoint_flash_params(checkpoint_dir, boot_size):
+    """CfiMemory parameters of the boot flash, from the checkpoint.
+
+    parallel-qemu writes the parameters of QEMU's flash banks, raw, to
+    <checkpoint>/flash-info.json (qflex-pflash.c): the QOM properties of
+    each pflash_cfi01 device. gem5 models all the banks as one CfiMemory
+    (RealView.py), so they must be identical and fit what CfiMemory
+    implements; otherwise the guest's flash driver would see another
+    device than in QEMU. Returns the CfiMemory parameters
+    (vendor_id, device_id, blk_size, bank_width).
+    """
+    path = os.path.join(checkpoint_dir, "flash-info.json")
+    if not os.path.exists(path):
+        fatal(
+            f"{path} not found: the snapshot was taken with a parallel-qemu "
+            "that does not dump the flash parameters"
+        )
+    with open(path) as f:
+        info = json.load(f)
+    if info.get("format") != FLASH_INFO_FORMAT:
+        fatal(f"{path}: unknown format {info.get('format')!r}")
+    banks = info.get("banks", [])
+    if not banks:
+        fatal(f"{path}: no flash bank")
+
+    # One CfiMemory for all banks: every parameter except the name must be
+    # the same in each bank.
+    def params(b):
+        return {k: v for k, v in b.items() if k != "name"}
+
+    first = params(banks[0])
+    for b in banks[1:]:
+        if params(b) != first:
+            fatal(
+                f"{path}: flash banks {banks[0]['name']} and {b['name']} "
+                "differ, gem5 models them as one CfiMemory"
+            )
+    b = banks[0]
+    # What CfiMemory implements (src/mem/cfi_mem.cc): the Intel command
+    # set of pflash_cfi01, little-endian, a bank of two chips
+    # (numberOfChips = 2), the same block size everywhere.
+    if b["type"] != "cfi.pflash01":
+        fatal(f"{path}: flash type {b['type']}, CfiMemory implements "
+              "cfi.pflash01 (Intel command set)")
+    if b["big-endian"]:
+        fatal(f"{path}: big-endian flash, CfiMemory is little-endian")
+    if b["device-width"] == 0 or b["width"] != 2 * b["device-width"]:
+        fatal(
+            f"{path}: bank width {b['width']} and chip width "
+            f"{b['device-width']}: CfiMemory has two chips per bank"
+        )
+    if b["size"] != b["num-blocks"] * b["sector-length"]:
+        fatal(f"{path}: size {b['size']} is not num-blocks x sector-length")
+    total = sum(bank["size"] for bank in banks)
+    if total != int(toMemorySize(boot_size)):
+        fatal(
+            f"{path}: the flash banks hold {total} bytes, the device "
+            f"tree's boot flash {boot_size}"
+        )
+    return {
+        "vendor_id": b["id0"],
+        "device_id": b["id1"],
+        "blk_size": b["sector-length"],
+        "bank_width": b["width"],
+    }
+
+
 def ram_size(args, memmap):
     """RAM size of the machine, from QEMU's device tree (memory node).
 
@@ -468,6 +541,14 @@ def build_system(args, kernel_path=None, root_device="/dev/vda1"):
     # 1. Memory map and core count from QEMU's device tree.
     print("\n[QFlex machine] Device tree")
     memmap = load_memmap(args.yaml)
+    # On a restore, the boot flash is built with the parameters of QEMU's
+    # flash (see checkpoint_flash_params).
+    restore = getattr(args, "restore", None)
+    if restore:
+        memmap["bootmem"]["cfi"] = checkpoint_flash_params(
+            restore, memmap["bootmem"]["size"]
+        )
+        print(f"  Boot flash: {memmap['bootmem']['cfi']} (flash-info.json)")
     cpu_info = memmap.get("cpu", {})
     num_cores = cpu_info.get("num_cores", 2)
     cpu_model = cpu_info.get("cpu_model", "unknown")  # informative only
