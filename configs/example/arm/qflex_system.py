@@ -15,8 +15,8 @@ file builds that machine:
 
 qflex_generate_checkpoint.py is kept close to its original version, so it
 does not import this file: the machine is described in both places and they
-MUST stay identical (same CPU count, devices, memory, release, ASID size,
-physical address size, workload). Any change here must be copied there,
+MUST stay identical (same CPU count and CPU affinities, devices, memory,
+release, ASID size, physical address size, workload). Any change here must be copied there,
 and the other way round. Differences, all restore-only:
   - the CPU model can be chosen (the atomic CPU is built exactly as in the
     generator);
